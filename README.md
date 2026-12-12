@@ -98,8 +98,11 @@ pageprobe https://staging.example.com --min-score 85 --fail-on fail
 
 Create a `pageprobe.config.json` in your project root (or pass `--config <path>`) to share thresholds and check exclusions across your team. CLI flags always override config file values.
 
+If pageprobe is installed locally, add the optional `$schema` reference below for editor autocomplete and validation. The path is relative to the config file; adjust it if the file is not next to `node_modules`. This adds editor checks without changing how pageprobe loads configs.
+
 ```json
 {
+  "$schema": "./node_modules/pageprobe/schemas/pageprobe.config.schema.json",
   "minScore": 85,
   "failOn": "fail",
   "skipCategories": ["links"],

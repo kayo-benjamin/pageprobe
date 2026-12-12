@@ -18,6 +18,7 @@
   },
   "files": [
     "dist",
+    "schemas",
     "LICENSE",
     "README.md",
     "CHANGELOG.md"
