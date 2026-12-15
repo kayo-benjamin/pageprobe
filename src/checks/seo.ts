@@ -168,17 +168,56 @@ export async function runSeoChecks(ctx: AuditContext): Promise<CheckResult[]> {
     });
   }
 
-  // 3. Canonical link
+  // 3. Canonical link: present, and pointing at this page's final URL
   const canonical = parsed.links.find((l) => l.rel.split(/\s+/).includes('canonical'));
   if (canonical?.href?.trim()) {
-    checks.push({
-      id: 'canonical-link',
-      category: 'seo',
-      title: 'Canonical URL',
-      status: 'pass',
-      weight: 12,
-      message: `Canonical link present (${canonical.href}).`,
-    });
+    const normalizePath = (pathname: string): string =>
+      pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+    let resolved: URL | undefined;
+    try {
+      resolved = new URL(canonical.href.trim(), url);
+    } catch {
+      resolved = undefined;
+    }
+    if (!resolved || (resolved.protocol !== 'http:' && resolved.protocol !== 'https:')) {
+      checks.push({
+        id: 'canonical-link',
+        category: 'seo',
+        title: 'Canonical URL',
+        status: 'warn',
+        weight: 12,
+        message: `Canonical link is not a valid http(s) URL (${canonical.href}).`,
+        recommendation:
+          'Set <link rel="canonical"> to the absolute http(s) URL of the preferred version of this page.',
+        details: { canonical: canonical.href, finalUrl: url.toString() },
+      });
+    } else if (
+      resolved.origin === url.origin &&
+      normalizePath(resolved.pathname) === normalizePath(url.pathname) &&
+      resolved.search === url.search
+    ) {
+      checks.push({
+        id: 'canonical-link',
+        category: 'seo',
+        title: 'Canonical URL',
+        status: 'pass',
+        weight: 12,
+        message: `Canonical link matches the final URL (${resolved.toString()}).`,
+        details: { canonical: resolved.toString(), finalUrl: url.toString() },
+      });
+    } else {
+      checks.push({
+        id: 'canonical-link',
+        category: 'seo',
+        title: 'Canonical URL',
+        status: 'warn',
+        weight: 12,
+        message: `Canonical link points to ${resolved.toString()}, which differs from the final URL ${url.toString()}.`,
+        recommendation:
+          'Point the canonical at the preferred URL for this page, or remove it if this page should be indexed as-is. A canonical to another origin or path tells search engines to index that URL instead.',
+        details: { canonical: resolved.toString(), finalUrl: url.toString() },
+      });
+    }
   } else {
     checks.push({
       id: 'canonical-link',

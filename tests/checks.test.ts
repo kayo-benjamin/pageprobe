@@ -147,6 +147,32 @@ describe('seo and social checks', () => {
     expect(seo.find((c) => c.id === 'structured-data')?.status).toBe('fail');
     expect(seo.find((c) => c.id === 'title-tag')?.status).toBe('fail');
   });
+
+  it('validates the canonical URL against the final URL', async () => {
+    const mockFetch: typeof fetch = async () => new Response('missing', { status: 404 });
+    const canonicalStatus = async (pageUrl: string, href: string) => {
+      const html = `<html><head><link rel="canonical" href="${href}"></head><body></body></html>`;
+      const seo = await runSeoChecks(makeContext(pageUrl, html, {}, {}, mockFetch));
+      return seo.find((c) => c.id === 'canonical-link');
+    };
+
+    // Exact match, relative href, and trailing-slash difference all pass.
+    expect((await canonicalStatus('https://example.com/page', 'https://example.com/page'))?.status).toBe('pass');
+    expect((await canonicalStatus('https://example.com/page', '/page'))?.status).toBe('pass');
+    expect((await canonicalStatus('https://example.com/page/', 'https://example.com/page'))?.status).toBe('pass');
+    expect((await canonicalStatus('https://example.com/page?a=1', '/page?a=1'))?.status).toBe('pass');
+
+    // Different path, origin, or query warns and names both URLs.
+    const otherPath = await canonicalStatus('https://example.com/page', 'https://example.com/other');
+    expect(otherPath?.status).toBe('warn');
+    expect(otherPath?.message).toContain('https://example.com/other');
+    expect(otherPath?.message).toContain('https://example.com/page');
+    expect((await canonicalStatus('https://example.com/page', 'https://other.example/page'))?.status).toBe('warn');
+    expect((await canonicalStatus('https://example.com/page?a=1', '/page?a=2'))?.status).toBe('warn');
+
+    // Non-http(s) canonical warns instead of passing on presence alone.
+    expect((await canonicalStatus('https://example.com/page', 'javascript:void(0)'))?.status).toBe('warn');
+  });
 });
 
 describe('accessibility, links, and performance checks', () => {
