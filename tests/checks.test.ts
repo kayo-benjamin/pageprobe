@@ -130,6 +130,75 @@ describe('seo and social checks', () => {
     expect(social.every((c) => c.status === 'pass')).toBe(true);
   });
 
+  it.each([
+    { length: '5000001', width: '1200', height: '630', status: 'warn', reason: '5 MB' },
+    { length: '5000000', width: '600', height: '315', status: 'pass', reason: 'reachable' },
+    { length: undefined, width: '599', height: '630', status: 'warn', reason: '599px' },
+    { length: '1024', width: '1200', height: '314', status: 'warn', reason: '314px' },
+    { length: '1e9', width: '300px', height: '', status: 'pass', reason: 'reachable' },
+  ])('checks og:image metadata with one request ($length bytes, $width × $height)', async ({
+    length, width, height, status, reason,
+  }) => {
+    const requests: string[] = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      requests.push(`${init?.method} ${String(input)}`);
+      const headers = new Headers({ 'content-type': 'image/png' });
+      if (length !== undefined) headers.set('content-length', length);
+      return new Response(null, { status: 200, headers });
+    };
+    const html = `<meta property="og:image" content="/og.png">
+      <meta property="og:image:width" content="${width}">
+      <meta property="og:image:height" content="${height}">`;
+    const results = await runSocialChecks(makeContext('https://example.com/', html, {}, {}, fetchImpl));
+    const image = results.find((c) => c.id === 'og-image');
+
+    expect(image?.status).toBe(status);
+    expect(image?.message).toContain(reason);
+    expect(requests).toEqual(['HEAD https://example.com/og.png']);
+  });
+
+  it('uses only the dimensions attached to the selected Open Graph image', async () => {
+    const fetchImpl: typeof fetch = async () =>
+      new Response(null, { status: 200, headers: { 'content-type': 'image/png' } });
+    const html = `<meta property="og:image" content="/primary.png">
+      <meta property="og:image:url" content="/primary.png">
+      <meta property="og:image:width" content="1200">
+      <meta property="og:image" content="/secondary.png">
+      <meta property="og:image:height" content="40">`;
+    const results = await runSocialChecks(makeContext('https://example.com/', html, {}, {}, fetchImpl));
+    expect(results.find((c) => c.id === 'og-image')?.status).toBe('pass');
+  });
+
+  const narrow = '<meta property="og:image:width" content="320">';
+  it.each([
+    { tags: `<meta property="og:image:url" content="/og.png">${narrow}`, status: 'warn' },
+    {
+      tags: `<meta property="og:image" content="/og.png"><meta property="og:image:url" content="https://example.com/og.png">${narrow}`,
+      status: 'warn',
+    },
+    {
+      tags: `<meta property="og:image:url" content="https://example.com/og.png">${narrow}<meta property="og:image" content="/og.png">`,
+      status: 'warn',
+    },
+    {
+      tags: `<meta property="og:image:url" content="/earlier.png">${narrow}<meta property="og:image" content="/og.png">`,
+      status: 'pass',
+    },
+    {
+      tags: `<meta property="og:image:url" content="/og.png"><meta property="og:image:url" content="/earlier.png"><meta property="og:image" content="/og.png">${narrow}`,
+      status: 'warn',
+    },
+  ])('checks dimension declarations for the selected image with aliases ($status)', async ({ tags, status }) => {
+    const fetchImpl: typeof fetch = async () =>
+      new Response(null, { status: 200, headers: { 'content-type': 'image/png' } });
+    const results = await runSocialChecks(makeContext('https://example.com/', tags, {}, {}, fetchImpl));
+    const image = results.find((c) => c.id === 'og-image');
+
+    expect(image?.status).toBe(status);
+    expect(image?.details?.url).toBe('https://example.com/og.png');
+    if (status === 'warn') expect(image?.message).toContain('320px');
+  });
+
   it('flags disallow-all robots.txt and malformed JSON-LD', async () => {
     const mockFetch: typeof fetch = async (input) => {
       const target = String(input);
