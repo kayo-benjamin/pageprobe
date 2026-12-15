@@ -1,24 +1,44 @@
 import { fetchResource } from '../fetcher.js';
+import type { HtmlMetaTag } from '../html.js';
 import type { CheckResult } from '../types.js';
 import type { AuditContext } from './context.js';
 
-function getMetaContent(ctx: AuditContext, key: string): string {
-  const target = key.toLowerCase();
-  const match = ctx.parsed.metas.find(
-    (m) => m.property === target || m.name === target,
-  );
+const MAX_PREVIEW_BYTES = 5_000_000;
+const MIN_PREVIEW_WIDTH = 600;
+const MIN_PREVIEW_HEIGHT = 315;
+
+function matchesMeta(tag: HtmlMetaTag, key: string): boolean {
+  return tag.property === key || tag.name === key;
+}
+
+function getMetaContent(metas: readonly HtmlMetaTag[], key: string): string {
+  const match = metas.find((tag) => matchesMeta(tag, key));
   return match?.content?.trim() ?? '';
+}
+
+function positiveInteger(value: string): number | undefined {
+  if (!/^\d+$/.test(value)) return undefined;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+function resolveImageUrl(value: string, base: URL): string | undefined {
+  try {
+    return new URL(value, base).toString();
+  } catch {
+    return undefined;
+  }
 }
 
 /**
  * Runs Open Graph and Twitter/X social card checks, including live og:image verification.
  */
 export async function runSocialChecks(ctx: AuditContext): Promise<CheckResult[]> {
-  const { url, options } = ctx;
+  const { url, options, parsed: { metas } } = ctx;
   const checks: CheckResult[] = [];
 
   // 1. og:title
-  const ogTitle = getMetaContent(ctx, 'og:title');
+  const ogTitle = getMetaContent(metas, 'og:title');
   checks.push(
     ogTitle
       ? {
@@ -41,7 +61,7 @@ export async function runSocialChecks(ctx: AuditContext): Promise<CheckResult[]>
   );
 
   // 2. og:description
-  const ogDescription = getMetaContent(ctx, 'og:description');
+  const ogDescription = getMetaContent(metas, 'og:description');
   checks.push(
     ogDescription
       ? {
@@ -64,8 +84,8 @@ export async function runSocialChecks(ctx: AuditContext): Promise<CheckResult[]>
   );
 
   // 3. og:url & og:type
-  const ogUrl = getMetaContent(ctx, 'og:url');
-  const ogType = getMetaContent(ctx, 'og:type');
+  const ogUrl = getMetaContent(metas, 'og:url');
+  const ogType = getMetaContent(metas, 'og:type');
   if (ogUrl && ogType) {
     checks.push({
       id: 'og-url-type',
@@ -89,7 +109,7 @@ export async function runSocialChecks(ctx: AuditContext): Promise<CheckResult[]>
   }
 
   // 4. Twitter Card
-  const twitterCard = getMetaContent(ctx, 'twitter:card');
+  const twitterCard = getMetaContent(metas, 'twitter:card');
   checks.push(
     twitterCard
       ? {
@@ -112,8 +132,12 @@ export async function runSocialChecks(ctx: AuditContext): Promise<CheckResult[]>
   );
 
   // 5. og:image live verification
-  const ogImage = getMetaContent(ctx, 'og:image') || getMetaContent(ctx, 'og:image:url');
-  if (!ogImage) {
+  const primary = metas.find((tag) => matchesMeta(tag, 'og:image'));
+  const selectedImage = primary?.content?.trim()
+    ? primary
+    : metas.find((tag) => matchesMeta(tag, 'og:image:url'));
+  const ogImage = selectedImage?.content?.trim();
+  if (!selectedImage || !ogImage) {
     checks.push({
       id: 'og-image',
       category: 'social',
@@ -124,10 +148,8 @@ export async function runSocialChecks(ctx: AuditContext): Promise<CheckResult[]>
       recommendation: 'Add a 1200x630 og:image URL for rich previews on Slack, Discord, X, and LinkedIn.',
     });
   } else {
-    let resolvedImageUrl: string;
-    try {
-      resolvedImageUrl = new URL(ogImage, url.toString()).toString();
-    } catch {
+    const resolvedImageUrl = resolveImageUrl(ogImage, url);
+    if (!resolvedImageUrl) {
       checks.push({
         id: 'og-image',
         category: 'social',
@@ -149,13 +171,45 @@ export async function runSocialChecks(ctx: AuditContext): Promise<CheckResult[]>
     const isImageType = !contentType || contentType.startsWith('image/');
 
     if (res.ok && isImageType) {
+      const warnings: string[] = [];
+      const bytes = positiveInteger(res.headers.get('content-length') ?? '');
+      if (bytes !== undefined && bytes > MAX_PREVIEW_BYTES) {
+        warnings.push(`Content-Length reports ${bytes} bytes, over the 5 MB preview recommendation.`);
+      }
+
+      // In document order, collect structured properties only from roots for this image.
+      const imageProperties: HtmlMetaTag[] = [];
+      let isSelectedImage = false;
+      for (const tag of metas) {
+        if (matchesMeta(tag, 'og:image') || matchesMeta(tag, 'og:image:url')) {
+          const source = tag.content?.trim();
+          isSelectedImage = Boolean(source && resolveImageUrl(source, url) === resolvedImageUrl);
+        } else if (isSelectedImage) {
+          imageProperties.push(tag);
+        }
+      }
+      const width = positiveInteger(getMetaContent(imageProperties, 'og:image:width'));
+      const height = positiveInteger(getMetaContent(imageProperties, 'og:image:height'));
+      if (width !== undefined && width < MIN_PREVIEW_WIDTH) {
+        warnings.push(`The declared width of ${width}px is below ${MIN_PREVIEW_WIDTH}px.`);
+      }
+      if (height !== undefined && height < MIN_PREVIEW_HEIGHT) {
+        warnings.push(`The declared height of ${height}px is below ${MIN_PREVIEW_HEIGHT}px.`);
+      }
+
       checks.push({
         id: 'og-image',
         category: 'social',
         title: 'Open Graph Image (og:image)',
-        status: 'pass',
+        status: warnings.length ? 'warn' : 'pass',
         weight: 30,
-        message: `og:image is reachable (${res.status}${contentType ? `, ${contentType.split(';')[0]}` : ''}).`,
+        message: [
+          `og:image is reachable (${res.status}${contentType ? `, ${contentType.split(';')[0]}` : ''}).`,
+          ...warnings,
+        ].join(' '),
+        ...(warnings.length ? {
+          recommendation: 'Use a preview image at or below 5 MB, ideally 1200 × 630px. Make the declared dimensions match the image.',
+        } : {}),
         details: { url: resolvedImageUrl },
       });
     } else {
