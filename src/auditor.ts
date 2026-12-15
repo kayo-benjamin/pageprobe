@@ -25,7 +25,7 @@ import type {
   SitemapAuditReport,
 } from './types.js';
 
-export const PACKAGE_VERSION = '0.3.0';
+export const PACKAGE_VERSION = '0.4.0';
 
 export const ALL_CATEGORIES: AuditCategory[] = [
   'security',
@@ -217,6 +217,7 @@ export async function auditSitemap(
 
   const report = await auditUrls(urls.slice(0, maxPages), {
     ...options,
+    inSitemap: true,
     sourceLabel: sitemapUrl,
   });
 

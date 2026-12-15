@@ -45,9 +45,9 @@ npx pageprobe https://staging.example.com -H "Authorization: Bearer $TOKEN"
 | Category | Checks Included |
 |---|---|
 | **Security** | HTTPS enforcement, HSTS, Content-Security-Policy, `X-Content-Type-Options`, Clickjacking (`X-Frame-Options` / `frame-ancestors`), `Referrer-Policy`, `Permissions-Policy`, `X-Powered-By` exposure, mixed content (`http://` assets on HTTPS), external `target="_blank"` without `rel="noopener"`, RFC 9116 `/.well-known/security.txt` |
-| **SEO** | `<title>` length, `<meta name="description">`, canonical link, single `<h1>`, `/robots.txt` crawlability, `/sitemap.xml` validation, JSON-LD (`application/ld+json`) syntax, Client-Side Rendering (SPA shell) advisory |
+| **SEO** | `<title>` length, `<meta name="description">`, canonical link, single `<h1>`, `/robots.txt` crawlability, AI crawler policy (`GPTBot`, `ClaudeBot`, `PerplexityBot`, `Google-Extended`), `/sitemap.xml` validation & indexability cross-check (200 OK, not Disallowed, no `noindex`, self-canonical), `X-Robots-Tag` headers on PDFs & images, JSON-LD (`application/ld+json`) syntax, Client-Side Rendering (SPA shell) advisory |
 | **Social Previews** | `og:title`, `og:description`, `og:url`, `og:type`, `twitter:card`, and live HTTP + `image/*` verification of `og:image` |
-| **Accessibility** | `<html lang>`, viewport pinch-to-zoom restrictions, `img[alt]`, accessible names on links/buttons, `<label>` associations on form controls, sequential heading hierarchy, `<main>` landmark |
+| **Accessibility** | `<html lang>`, viewport pinch-to-zoom restrictions, `img[alt]`, accessible names on links/buttons, `<label>` associations on form controls, sequential heading hierarchy, `<main>` landmark, plus explicit automated (server HTML) vs. manual testing scope disclosure |
 | **Links & Assets** | Favicon resolution, Web App Manifest JSON validation, concurrent broken-link checker across page anchors |
 | **Performance** | TTFB latency, Brotli/gzip/zstd compression, `Cache-Control` / `ETag`, HTML payload size, render-blocking `<head>` scripts, explicit `width`/`height` on images (CLS prevention) |
 
@@ -120,7 +120,7 @@ jobs:
     steps:
       - name: Run pageprobe audit
         id: probe
-        uses: kayo-benjamin/pageprobe@v0.3.0
+        uses: kayo-benjamin/pageprobe@v0.4.0
         with:
           url: ${{ github.event.deployment_status.target_url }}
           min-score: '80'

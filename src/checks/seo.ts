@@ -1,46 +1,100 @@
-import { fetchResource } from '../fetcher.js';
+import { fetchResource, mapWithConcurrency } from '../fetcher.js';
+import {
+  type ParsedRobotsTxt,
+  evaluateRobotsForAgent,
+  parseRobotsTxt,
+  summarizeAiCrawlers,
+} from '../robots.js';
+import { parseSitemapXml } from '../sitemap.js';
 import type { CheckResult } from '../types.js';
 import type { AuditContext } from './context.js';
 
-function parseRobotsTxt(content: string): { blocksAll: boolean; sitemapUrls: string[] } {
-  const lines = content.split(/\r?\n/);
-  let currentAgents: string[] = [];
-  let inStarGroup = false;
-  let blocksAll = false;
-  const sitemapUrls: string[] = [];
+const MAX_ASSET_XROBOTS_CHECKS = 10;
 
-  for (const rawLine of lines) {
-    const line = rawLine.replace(/#.*$/, '').trim();
-    if (!line) {
-      currentAgents = [];
-      inStarGroup = false;
-      continue;
-    }
+function normalizeComparableUrl(raw: string, base: string): string | null {
+  try {
+    const parsed = new URL(raw, base);
+    parsed.hash = '';
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
 
-    const colonIdx = line.indexOf(':');
-    if (colonIdx === -1) continue;
+function detectNoindex(ctx: AuditContext): { hasNoindex: boolean; sources: string[] } {
+  const sources: string[] = [];
 
-    const field = line.slice(0, colonIdx).trim().toLowerCase();
-    const value = line.slice(colonIdx + 1).trim();
+  const xRobots = ctx.page.headers.get('x-robots-tag');
+  if (xRobots && /\b(noindex|none)\b/i.test(xRobots)) {
+    sources.push(`X-Robots-Tag: ${xRobots}`);
+  }
 
-    if (field === 'user-agent') {
-      currentAgents.push(value);
-      inStarGroup = currentAgents.some((agent) => agent === '*');
-    } else if (field === 'disallow' && inStarGroup && value === '/') {
-      blocksAll = true;
-    } else if (field === 'sitemap' && value) {
-      sitemapUrls.push(value);
+  for (const meta of ctx.parsed.metas) {
+    if (
+      (meta.name === 'robots' || meta.name === 'googlebot') &&
+      meta.content &&
+      /\b(noindex|none)\b/i.test(meta.content)
+    ) {
+      sources.push(`<meta name="${meta.name}" content="${meta.content}">`);
     }
   }
 
-  return { blocksAll, sitemapUrls };
+  return { hasNoindex: sources.length > 0, sources };
+}
+
+function collectNonHtmlAssets(ctx: AuditContext): Array<{ url: string; kind: 'pdf' | 'image' }> {
+  const assets: Array<{ url: string; kind: 'pdf' | 'image' }> = [];
+  const seen = new Set<string>();
+  const base = ctx.url.toString();
+
+  const add = (raw: string | undefined, kind: 'pdf' | 'image'): void => {
+    if (!raw || assets.length >= MAX_ASSET_XROBOTS_CHECKS) return;
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith('data:') || trimmed.startsWith('blob:')) return;
+    try {
+      const resolved = new URL(trimmed, base);
+      if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') return;
+      resolved.hash = '';
+      const key = resolved.toString();
+      if (!seen.has(key)) {
+        seen.add(key);
+        assets.push({ url: key, kind });
+      }
+    } catch {
+      // Ignore invalid URLs
+    }
+  };
+
+  for (const anchor of ctx.parsed.anchors) {
+    if (!anchor.href) continue;
+    try {
+      const resolved = new URL(anchor.href, base);
+      if (resolved.pathname.toLowerCase().endsWith('.pdf')) {
+        add(resolved.toString(), 'pdf');
+      }
+    } catch {
+      // Ignore invalid URLs
+    }
+  }
+
+  const ogImage = ctx.parsed.metas.find(
+    (m) => m.property === 'og:image' || m.name === 'og:image',
+  )?.content;
+  add(ogImage, 'image');
+
+  for (const img of ctx.parsed.images) {
+    add(img.src, 'image');
+  }
+
+  return assets;
 }
 
 /**
- * Runs on-page and technical SEO checks (title, description, canonical, H1, robots.txt, sitemap, JSON-LD).
+ * Runs on-page and technical SEO checks (title, description, canonical, H1, robots.txt,
+ * AI crawlers, sitemap consistency, X-Robots-Tag on PDFs/images, and JSON-LD).
  */
 export async function runSeoChecks(ctx: AuditContext): Promise<CheckResult[]> {
-  const { url, parsed, options } = ctx;
+  const { url, parsed, options, page } = ctx;
   const checks: CheckResult[] = [];
 
   // 1. <title> tag
@@ -179,8 +233,9 @@ export async function runSeoChecks(ctx: AuditContext): Promise<CheckResult[]> {
   });
 
   let discoveredSitemaps: string[] = [];
+  let parsedRobots: ParsedRobotsTxt | null = null;
   if (robotsRes.status >= 200 && robotsRes.status < 300 && robotsRes.body !== undefined) {
-    const parsedRobots = parseRobotsTxt(robotsRes.body);
+    parsedRobots = parseRobotsTxt(robotsRes.body);
     discoveredSitemaps = parsedRobots.sitemapUrls;
     if (parsedRobots.blocksAll) {
       checks.push({
@@ -202,6 +257,25 @@ export async function runSeoChecks(ctx: AuditContext): Promise<CheckResult[]> {
         message: 'robots.txt is accessible and permits crawling.',
       });
     }
+
+    // AI crawlers policy summary (GPTBot, ClaudeBot, PerplexityBot, Google-Extended)
+    const pathWithQuery = `${url.pathname}${url.search}`;
+    const aiDecisions = summarizeAiCrawlers(parsedRobots, pathWithQuery);
+    const summaryParts = aiDecisions.map((d) => {
+      const verdict = d.allowed ? 'allowed' : `blocked (${d.matchedRule ?? 'Disallow'})`;
+      return d.agent === 'Google-Extended'
+        ? `${d.agent}: ${verdict} [robots.txt token only, not a log User-Agent]`
+        : `${d.agent}: ${verdict}`;
+    });
+    checks.push({
+      id: 'ai-crawlers-robots',
+      category: 'seo',
+      title: 'AI Crawler Policy (robots.txt)',
+      status: 'info',
+      weight: 0,
+      message: summaryParts.join(' · '),
+      details: { path: pathWithQuery, crawlers: aiDecisions },
+    });
   } else {
     checks.push({
       id: 'robots-txt',
@@ -223,12 +297,19 @@ export async function runSeoChecks(ctx: AuditContext): Promise<CheckResult[]> {
     allowedOrigin: url.origin,
   });
 
+  let sitemapUrlsSet = new Set<string>();
   if (
     sitemapRes.status >= 200 &&
     sitemapRes.status < 300 &&
     sitemapRes.body &&
     /<(urlset|sitemapindex)\b/i.test(sitemapRes.body)
   ) {
+    const parsedSm = parseSitemapXml(sitemapRes.body);
+    sitemapUrlsSet = new Set(
+      parsedSm.urls
+        .map((u) => normalizeComparableUrl(u, sitemapTarget))
+        .filter((u): u is string => Boolean(u)),
+    );
     checks.push({
       id: 'sitemap-xml',
       category: 'seo',
@@ -247,6 +328,93 @@ export async function runSeoChecks(ctx: AuditContext): Promise<CheckResult[]> {
       message: `Valid XML sitemap not found at ${sitemapTarget}.`,
       recommendation: 'Publish a valid /sitemap.xml and declare it in robots.txt.',
     });
+  }
+
+  // Cross-check sitemap URL consistency: 200 OK, not Disallowed in robots.txt, no noindex, self-canonical
+  const normalizedFinal = normalizeComparableUrl(page.finalUrl, page.finalUrl) ?? page.finalUrl;
+  const normalizedInput = normalizeComparableUrl(ctx.inputUrl, ctx.inputUrl) ?? ctx.inputUrl;
+  const inputIsInSitemap = Boolean(options.inSitemap) || sitemapUrlsSet.has(normalizedInput);
+  const isListedInSitemap = inputIsInSitemap || sitemapUrlsSet.has(normalizedFinal);
+
+  if (isListedInSitemap) {
+    const contradictions: string[] = [];
+
+    if (page.status !== 200) {
+      contradictions.push(`returns HTTP ${page.status} instead of 200`);
+    }
+    if (inputIsInSitemap && page.redirects.length > 0) {
+      contradictions.push(`redirects (${page.redirects.length} hop(s) -> ${page.finalUrl})`);
+    }
+
+    if (parsedRobots) {
+      const pathWithQuery = `${url.pathname}${url.search}`;
+      const starDecision = evaluateRobotsForAgent(parsedRobots, '*', pathWithQuery);
+      const googleDecision = evaluateRobotsForAgent(parsedRobots, 'Googlebot', pathWithQuery);
+      if (!googleDecision.allowed) {
+        contradictions.push(
+          `blocked by robots.txt for Googlebot (${googleDecision.matchedRule ?? 'Disallow'})`,
+        );
+      } else if (!starDecision.allowed) {
+        contradictions.push(
+          `blocked by robots.txt for * (${starDecision.matchedRule ?? 'Disallow'})`,
+        );
+      }
+    }
+
+    const noindex = detectNoindex(ctx);
+    if (noindex.hasNoindex) {
+      contradictions.push(`marked noindex (${noindex.sources.join(', ')})`);
+    }
+
+    const canonicalHref = canonical?.href?.trim();
+    let missingSelfCanonical = false;
+    if (canonicalHref) {
+      const resolvedCanonical = normalizeComparableUrl(canonicalHref, page.finalUrl);
+      if (!resolvedCanonical || resolvedCanonical !== normalizedFinal) {
+        contradictions.push(
+          `canonical points elsewhere (${resolvedCanonical ?? canonicalHref} != ${normalizedFinal})`,
+        );
+      }
+    } else {
+      missingSelfCanonical = true;
+    }
+
+    if (contradictions.length > 0) {
+      checks.push({
+        id: 'sitemap-consistency',
+        category: 'seo',
+        title: 'Sitemap Indexability Consistency',
+        status: 'fail',
+        weight: 15,
+        message: `Contradictory signals for sitemap URL: ${contradictions.join('; ')}.`,
+        recommendation:
+          'Every URL in sitemap.xml should return HTTP 200 directly, be allowed in robots.txt, omit noindex, and self-canonicalize.',
+        details: { url: normalizedFinal, contradictions },
+      });
+    } else if (missingSelfCanonical) {
+      checks.push({
+        id: 'sitemap-consistency',
+        category: 'seo',
+        title: 'Sitemap Indexability Consistency',
+        status: 'warn',
+        weight: 15,
+        message:
+          'Sitemap URL returns 200, is crawlable, and has no noindex, but is missing a self-referencing canonical tag.',
+        recommendation: `Add <link rel="canonical" href="${normalizedFinal}"> to confirm self-canonicalization.`,
+        details: { url: normalizedFinal },
+      });
+    } else {
+      checks.push({
+        id: 'sitemap-consistency',
+        category: 'seo',
+        title: 'Sitemap Indexability Consistency',
+        status: 'pass',
+        weight: 15,
+        message:
+          'Sitemap URL is consistent: HTTP 200, allowed in robots.txt, no noindex, and self-referencing canonical.',
+        details: { url: normalizedFinal },
+      });
+    }
   }
 
   // 7. JSON-LD Structured Data
@@ -314,6 +482,75 @@ export async function runSeoChecks(ctx: AuditContext): Promise<CheckResult[]> {
       recommendation:
         'Consider SSR, SSG, or prerendering for public pages that depend on search engine indexing and social previews.',
     });
+  }
+
+  // 9. X-Robots-Tag header on non-HTML assets (PDFs and images)
+  const nonHtmlAssets = collectNonHtmlAssets(ctx);
+  if (nonHtmlAssets.length === 0) {
+    checks.push({
+      id: 'asset-x-robots-tag',
+      category: 'seo',
+      title: 'X-Robots-Tag on PDFs & Images',
+      status: 'info',
+      weight: 0,
+      message: 'No PDF links or image assets found to inspect for X-Robots-Tag headers.',
+    });
+  } else {
+    const assetChecks = await mapWithConcurrency(
+      nonHtmlAssets,
+      options.concurrency ?? 6,
+      async (asset) => {
+        const res = await fetchResource(asset.url, {
+          ...options,
+          needBody: false,
+          allowedOrigin: url.origin,
+        });
+        return {
+          ...asset,
+          status: res.status,
+          xRobotsTag: res.headers.get('x-robots-tag')?.trim() || undefined,
+        };
+      },
+    );
+
+    const blockingAssets = assetChecks.filter(
+      (a) => a.xRobotsTag && /\b(noindex|none|noimageindex)\b/i.test(a.xRobotsTag),
+    );
+    const taggedAssets = assetChecks.filter((a) => Boolean(a.xRobotsTag));
+
+    if (blockingAssets.length > 0) {
+      checks.push({
+        id: 'asset-x-robots-tag',
+        category: 'seo',
+        title: 'X-Robots-Tag on PDFs & Images',
+        status: 'warn',
+        weight: 8,
+        message: `${blockingAssets.length} of ${assetChecks.length} PDF/image asset(s) send a blocking X-Robots-Tag header (${blockingAssets.map((a) => `${a.kind}: ${a.xRobotsTag}`).slice(0, 3).join('; ')}).`,
+        recommendation:
+          'Verify whether X-Robots-Tag (noindex/noimageindex) on these PDFs or images is intentional before deploying.',
+        details: { checked: assetChecks.length, blocked: blockingAssets },
+      });
+    } else if (taggedAssets.length > 0) {
+      checks.push({
+        id: 'asset-x-robots-tag',
+        category: 'seo',
+        title: 'X-Robots-Tag on PDFs & Images',
+        status: 'info',
+        weight: 0,
+        message: `Inspected ${assetChecks.length} PDF/image asset(s); ${taggedAssets.length} returned non-blocking X-Robots-Tag directives.`,
+        details: { checked: assetChecks.length, tagged: taggedAssets },
+      });
+    } else {
+      checks.push({
+        id: 'asset-x-robots-tag',
+        category: 'seo',
+        title: 'X-Robots-Tag on PDFs & Images',
+        status: 'pass',
+        weight: 8,
+        message: `Inspected ${assetChecks.length} PDF/image asset(s); no blocking X-Robots-Tag headers detected.`,
+        details: { checked: assetChecks.length },
+      });
+    }
   }
 
   return checks;

@@ -28,6 +28,20 @@ export {
   scoreCategory,
   scoreToGrade,
 } from './scoring.js';
+export {
+  AI_CRAWLERS,
+  evaluateRobotsForAgent,
+  matchesRobotsPattern,
+  parseRobotsTxt,
+  summarizeAiCrawlers,
+} from './robots.js';
+export type {
+  AiCrawlerDecision,
+  ParsedRobotsTxt,
+  RobotsDecision,
+  RobotsGroup,
+  RobotsRule,
+} from './robots.js';
 export { discoverSitemapUrls, parseSitemapXml } from './sitemap.js';
 export type { ParsedSitemap } from './sitemap.js';
 export type {

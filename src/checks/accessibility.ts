@@ -252,5 +252,35 @@ export async function runAccessibilityChecks(ctx: AuditContext): Promise<CheckRe
         },
   );
 
+  // 8. Explicit scope disclosure: automated static HTML vs. manual accessibility testing
+  checks.push({
+    id: 'a11y-manual-scope',
+    category: 'accessibility',
+    title: 'Automated vs. Manual Testing Scope',
+    status: 'info',
+    weight: 0,
+    message:
+      'Automated checks inspect server-delivered HTML only (without executing JavaScript). Passing them does not guarantee full WCAG compliance — manual testing is still required for keyboard focus order, focus traps, rendered color contrast, screen-reader navigation, and dynamic ARIA states.',
+    details: {
+      analyzedLayer: 'server-html',
+      automatedChecks: [
+        'html[lang]',
+        'viewport zoom lock',
+        'img[alt] attributes',
+        'link/button accessible names',
+        'form control labels',
+        'heading level skips',
+        'main landmark',
+      ],
+      requiresManualVerification: [
+        'keyboard focus order & focus visibility',
+        'modal/dialog focus traps',
+        'rendered color contrast',
+        'screen-reader navigation & live announcements',
+        'dynamic JS/ARIA state updates',
+      ],
+    },
+  });
+
   return checks;
 }

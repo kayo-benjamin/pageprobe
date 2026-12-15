@@ -118,6 +118,26 @@ export function formatTerminalReport(
     lines.push('');
   }
 
+  const aiCrawlerCheck = report.categories
+    .flatMap((c) => c.checks)
+    .find((c) => c.id === 'ai-crawlers-robots');
+  if (aiCrawlerCheck) {
+    lines.push(paint(BOLD, 'AI Crawler Policy (robots.txt)'));
+    lines.push(`  ${paint(CYAN, aiCrawlerCheck.message)}`);
+    lines.push('');
+  }
+
+  if (report.categories.some((c) => c.category === 'accessibility')) {
+    lines.push(paint(BOLD, 'Accessibility Scope Note'));
+    lines.push(
+      paint(
+        DIM,
+        '  Automated checks inspect server-delivered HTML only (no JS execution). Manual testing is still required for keyboard focus order, focus traps, rendered color contrast, screen-reader navigation, and dynamic ARIA states.',
+      ),
+    );
+    lines.push('');
+  }
+
   return lines.join('\n');
 }
 

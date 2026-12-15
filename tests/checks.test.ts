@@ -126,7 +126,7 @@ describe('seo and social checks', () => {
     const seo = await runSeoChecks(ctx);
     const social = await runSocialChecks(ctx);
 
-    expect(seo.every((c) => c.status === 'pass')).toBe(true);
+    expect(seo.every((c) => c.status === 'pass' || c.status === 'info')).toBe(true);
     expect(social.every((c) => c.status === 'pass')).toBe(true);
   });
 

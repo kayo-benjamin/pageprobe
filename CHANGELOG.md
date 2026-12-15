@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-15
+
+### Added
+- **RFC 9309 `robots.txt` Parser & AI Crawler Policy (`src/robots.ts`, `ai-crawlers-robots`)**: Parses `User-agent` groups with exact-agent precedence, longest-match `Allow`/`Disallow`, `*` wildcards, and `$` anchors, and reports what `robots.txt` decides for `GPTBot`, `ClaudeBot`, `PerplexityBot`, and `Google-Extended` (explicitly noting that `Google-Extended` is a `robots.txt` control token only and never appears in server access logs).
+- **Sitemap Indexability Cross-Check (`sitemap-consistency`)**: For URLs listed in `sitemap.xml` (both in `--sitemap` mode and when the audited page appears in `/sitemap.xml`), flags contradictory search-engine signals: non-200 status or redirects, `Disallow` blocks in `robots.txt`, `noindex` via `<meta>` or `X-Robots-Tag`, and non-self-referencing canonicals.
+- **`X-Robots-Tag` Inspection on PDFs & Images (`asset-x-robots-tag`)**: Sends `HEAD` requests to linked `.pdf` files, `og:image`, and `<img>` assets to detect accidental `noindex` / `noimageindex` / `none` `X-Robots-Tag` headers.
+- **Explicit Automated vs. Manual Accessibility Scope (`a11y-manual-scope`)**: Clearly distinguishes server-HTML static checks from checks requiring manual verification (keyboard focus order, focus traps, rendered color contrast, screen-reader navigation, and dynamic ARIA states) across Terminal, Markdown, HTML, and JSON reports.
+
 ## [0.3.0] - 2026-12-12
 
 ### Added

@@ -166,7 +166,7 @@ describe('auditUrl integration', () => {
 describe('CLI integration', () => {
   it('supports --version and --help', async () => {
     const ver = await execFileAsync(process.execPath, [CLI_PATH, '--version']);
-    expect(ver.stdout.trim()).toBe('0.3.0');
+    expect(ver.stdout.trim()).toBe('0.4.0');
 
     const help = await execFileAsync(process.execPath, [CLI_PATH, '--help']);
     expect(help.stdout).toContain('Usage:');

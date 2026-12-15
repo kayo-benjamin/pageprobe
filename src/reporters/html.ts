@@ -260,6 +260,17 @@ export function formatHtmlReport(report: AuditReport): string {
     })
     .join('\n');
 
+  const a11yScopeNotice = report.categories.some((c) => c.category === 'accessibility')
+    ? `<section class="card" aria-label="Accessibility audit scope">
+        <header class="card-header">
+          <h2>Accessibility Audit Scope</h2>
+          <div class="cat-score" style="color:var(--info)">Static HTML + Manual Checklist</div>
+        </header>
+        <div class="check-msg"><strong>Verified automatically (server-delivered HTML only, no JS execution):</strong> html[lang], viewport zoom restrictions, img[alt], link/button accessible names, form labels, heading hierarchy, and &lt;main&gt; landmark.</div>
+        <div class="check-rec" style="margin-top:0.5rem"><strong>Requires manual testing:</strong> keyboard focus order (Tab), focus traps, rendered color contrast, screen-reader navigation, and dynamic ARIA states. Passing automated checks does not guarantee full WCAG compliance.</div>
+      </section>`
+    : '';
+
   return renderHtmlDocument({
     pageTitle: `pageprobe Report — ${report.finalUrl}`,
     eyebrow: `pageprobe v${report.version} · ${report.auditedAt}`,
@@ -268,7 +279,7 @@ export function formatHtmlReport(report: AuditReport): string {
     score: report.score,
     grade: report.grade,
     summary: report.summary,
-    bodyHtml: categoryCards,
+    bodyHtml: `${categoryCards}\n${a11yScopeNotice}`,
   });
 }
 

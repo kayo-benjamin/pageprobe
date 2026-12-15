@@ -78,6 +78,18 @@ export function formatMarkdownReport(report: AuditReport): string {
   }
   lines.push('');
 
+  if (report.categories.some((c) => c.category === 'accessibility')) {
+    lines.push('## Accessibility Audit Scope');
+    lines.push('');
+    lines.push(
+      '- **Verified automatically (server HTML only):** `html[lang]`, viewport zoom lock, `img[alt]`, accessible names on links/buttons, form `<label>` associations, heading hierarchy, and `<main>` landmark (without executing client-side JavaScript).',
+    );
+    lines.push(
+      '- **Still requires manual verification:** keyboard focus order (`Tab`), focus traps, rendered color contrast, screen-reader navigation, and dynamic ARIA states. Passing automated checks does not guarantee full WCAG compliance.',
+    );
+    lines.push('');
+  }
+
   return lines.join('\n');
 }
 

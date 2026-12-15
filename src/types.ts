@@ -73,6 +73,8 @@ export interface AuditOptions {
   skipCategories?: AuditCategory[];
   /** Exclude specific check IDs before computing scores. */
   ignoreChecks?: string[];
+  /** Indicates this URL was discovered from a sitemap (enables sitemap consistency checks). */
+  inSitemap?: boolean;
   /** Custom fetch implementation (useful for testing or custom transports). */
   fetchImpl?: typeof fetch;
 }

@@ -1,6 +1,6 @@
 import type { AuditOptions, RedirectHop } from './types.js';
 
-export const DEFAULT_USER_AGENT = 'pageprobe/0.3.0 (+https://github.com/kayo-benjamin/pageprobe)';
+export const DEFAULT_USER_AGENT = 'pageprobe/0.4.0 (+https://github.com/kayo-benjamin/pageprobe)';
 export const DEFAULT_TIMEOUT_MS = 10_000;
 export const MAX_HTML_BYTES = 5 * 1024 * 1024;
 const MAX_REDIRECTS = 10;
