@@ -312,7 +312,56 @@ export async function runAccessibilityChecks(ctx: AuditContext): Promise<CheckRe
     });
   }
 
-  // 10. Explicit scope disclosure: automated static HTML vs. manual accessibility testing
+  // 10. aria-labelledby / aria-describedby must reference existing IDs
+  const brokenReferences = parsed.ariaReferences
+    .map((ref) => ({ ...ref, missingIds: ref.ids.filter((id) => !parsed.allIds.has(id)) }))
+    .filter((ref) => ref.missingIds.length > 0);
+  if (parsed.ariaReferences.length === 0) {
+    checks.push({
+      id: 'broken-aria-references',
+      category: 'accessibility',
+      title: 'ARIA ID References Resolve',
+      status: 'info',
+      weight: 0,
+      message: 'No aria-labelledby or aria-describedby attributes found.',
+    });
+  } else if (brokenReferences.length > 0) {
+    const missingIds = [...new Set(brokenReferences.flatMap((ref) => ref.missingIds))];
+    const examples = brokenReferences
+      .slice(0, 5)
+      .map((ref) => `<${ref.tag} ${ref.attribute}="${ref.ids.join(' ')}">`)
+      .join(', ');
+    checks.push({
+      id: 'broken-aria-references',
+      category: 'accessibility',
+      title: 'ARIA ID References Resolve',
+      status: 'fail',
+      weight: 10,
+      message: `Found ${brokenReferences.length} aria-labelledby/aria-describedby attribute(s) referencing missing ID(s) ${missingIds.slice(0, 8).join(', ')} (${examples}).`,
+      recommendation:
+        'Make every ID listed in aria-labelledby and aria-describedby match an element id in the document; screen readers skip references that do not resolve, so the label or description is never announced.',
+      details: {
+        missingIds: missingIds.slice(0, 20),
+        elements: brokenReferences.slice(0, 15).map(({ tag, attribute, ids, missingIds: missing }) => ({
+          tag,
+          attribute,
+          ids,
+          missingIds: missing,
+        })),
+      },
+    });
+  } else {
+    checks.push({
+      id: 'broken-aria-references',
+      category: 'accessibility',
+      title: 'ARIA ID References Resolve',
+      status: 'pass',
+      weight: 10,
+      message: `All ${parsed.ariaReferences.length} aria-labelledby/aria-describedby attribute(s) reference existing IDs.`,
+    });
+  }
+
+  // 11. Explicit scope disclosure: automated static HTML vs. manual accessibility testing
   checks.push({
     id: 'a11y-manual-scope',
     category: 'accessibility',
@@ -333,6 +382,7 @@ export async function runAccessibilityChecks(ctx: AuditContext): Promise<CheckRe
         'main landmark',
         'unique element IDs',
         'no positive tabindex (> 0)',
+        'aria-labelledby/aria-describedby references',
       ],
       requiresManualVerification: [
         'keyboard focus order & focus visibility',

@@ -396,3 +396,60 @@ describe('accessibility duplicate-ids, positive-tabindex, and aria-labelledby ch
     expect(goodChecks.find((c) => c.id === 'positive-tabindex')?.status).toBe('pass');
   });
 });
+
+describe('accessibility broken-aria-references check', () => {
+  const page = (body: string) => `<html lang="en">
+    <head><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+    <body><main>${body}</main></body>
+  </html>`;
+
+  it('passes when every referenced ID exists, including multi-ID values and IDs defined later', async () => {
+    const checks = await runAccessibilityChecks(
+      makeContext(
+        'https://example.com/',
+        page(`
+          <label id="email-label">Email</label>
+          <input id="email" aria-labelledby="email-label" aria-describedby="  email-hint   email-error " />
+          <button aria-labelledby="save-label"></button>
+          <p id="email-hint">We never share it.</p>
+          <p id="email-error">Required.</p>
+          <span id="save-label">Save</span>
+        `),
+      ),
+    );
+    const check = checks.find((c) => c.id === 'broken-aria-references');
+    expect(check?.status).toBe('pass');
+    expect(check?.message).toContain('All 3');
+  });
+
+  it('fails and lists the missing IDs when a reference does not resolve', async () => {
+    const checks = await runAccessibilityChecks(
+      makeContext(
+        'https://example.com/',
+        page(`
+          <input id="email" aria-describedby="email-hint email-error" />
+          <p id="email-hint">We never share it.</p>
+          <div role="dialog" aria-labelledby="dialog-title"></div>
+          <a href="/x" aria-labelledby="dialog-title"></a>
+        `),
+      ),
+    );
+    const check = checks.find((c) => c.id === 'broken-aria-references');
+    expect(check?.status).toBe('fail');
+    expect(check?.message).toContain('Found 3');
+    expect(check?.message).toContain('email-error, dialog-title');
+    expect(check?.message).not.toContain('email-hint,');
+    expect(check?.message).toContain('<input aria-describedby="email-hint email-error">');
+    expect(check?.recommendation).toBeTruthy();
+    expect(check?.details?.missingIds).toEqual(['email-error', 'dialog-title']);
+  });
+
+  it('reports info when the document has no aria-labelledby or aria-describedby', async () => {
+    const checks = await runAccessibilityChecks(
+      makeContext('https://example.com/', page('<p id="intro">Hello</p><div aria-labelledby="   "></div>')),
+    );
+    const check = checks.find((c) => c.id === 'broken-aria-references');
+    expect(check?.status).toBe('info');
+    expect(check?.weight).toBe(0);
+  });
+});

@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Broken ARIA ID References (`broken-aria-references`)**: Fails when an `aria-labelledby` or `aria-describedby` attribute lists an ID (of possibly several, space-separated) that no element in the document has, so screen readers would announce no label or description. Passes when every reference resolves, and reports `info` when the page has neither attribute.
+
 ## [0.4.0] - 2026-12-15
 
 ### Added

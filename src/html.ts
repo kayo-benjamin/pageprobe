@@ -74,6 +74,16 @@ export interface HtmlFormControl {
   insideLabel: boolean;
 }
 
+/**
+ * An `aria-labelledby` or `aria-describedby` attribute and the IDs it
+ * references (split on whitespace).
+ */
+export interface HtmlAriaReference {
+  tag: string;
+  attribute: 'aria-labelledby' | 'aria-describedby';
+  ids: string[];
+}
+
 export interface ParsedHtml {
   htmlLang?: string;
   title?: string;
@@ -95,6 +105,7 @@ export interface ParsedHtml {
   allIds: Set<string>;
   duplicateIds: string[];
   positiveTabindexElements: HtmlTabindexElement[];
+  ariaReferences: HtmlAriaReference[];
 }
 
 const NAMED_ENTITIES: Record<string, string> = {
@@ -257,6 +268,7 @@ export function parseHtml(html: string): ParsedHtml {
     allIds: new Set<string>(),
     duplicateIds: [],
     positiveTabindexElements: [],
+    ariaReferences: [],
   };
 
   const idCounts = new Map<string, number>();
@@ -564,6 +576,15 @@ export function parseHtml(html: string): ParsedHtml {
         if (SPA_ROOT_IDS.has(trimmedId.toLowerCase())) {
           result.hasSpaMountRoot = true;
         }
+      }
+    }
+
+    for (const attribute of ['aria-labelledby', 'aria-describedby'] as const) {
+      const value = attrs[attribute];
+      if (value === undefined) continue;
+      const ids = value.split(/\s+/).filter((id) => id.length > 0);
+      if (ids.length > 0) {
+        result.ariaReferences.push({ tag: tagName, attribute, ids });
       }
     }
 
