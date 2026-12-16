@@ -112,11 +112,17 @@ export async function runAccessibilityChecks(ctx: AuditContext): Promise<CheckRe
       !a.hasAriaHiddenOnly &&
       !a.text &&
       !a.ariaLabel?.trim() &&
+      !a.ariaLabelledBy?.trim() &&
       !a.title?.trim() &&
       !a.hasImgWithAlt,
   );
   const unnamedButtons = parsed.buttons.filter(
-    (b) => !b.text && !b.ariaLabel?.trim() && !b.title?.trim() && !b.hasImgWithAlt,
+    (b) =>
+      !b.text &&
+      !b.ariaLabel?.trim() &&
+      !b.ariaLabelledBy?.trim() &&
+      !b.title?.trim() &&
+      !b.hasImgWithAlt,
   );
   const totalUnnamed = unnamedLinks.length + unnamedButtons.length;
 
@@ -128,7 +134,8 @@ export async function runAccessibilityChecks(ctx: AuditContext): Promise<CheckRe
       status: 'warn',
       weight: 15,
       message: `Found ${unnamedLinks.length} link(s) and ${unnamedButtons.length} button(s) without an accessible name.`,
-      recommendation: 'Provide visible text, aria-label, or child <img alt="..."> for icon-only links and buttons.',
+      recommendation:
+        'Provide visible text, aria-label, aria-labelledby, or child <img alt="..."> for icon-only links and buttons.',
     });
   } else {
     checks.push({
@@ -252,7 +259,60 @@ export async function runAccessibilityChecks(ctx: AuditContext): Promise<CheckRe
         },
   );
 
-  // 8. Explicit scope disclosure: automated static HTML vs. manual accessibility testing
+  // 8. Duplicate IDs (breaks label[for], aria-labelledby, and aria-describedby)
+  if (parsed.duplicateIds.length > 0) {
+    const referencedDuplicates = parsed.duplicateIds.filter((id) => parsed.labelForIds.has(id));
+    checks.push({
+      id: 'duplicate-ids',
+      category: 'accessibility',
+      title: 'Unique Element IDs',
+      status: 'fail',
+      weight: 12,
+      message: `Found ${parsed.duplicateIds.length} duplicate id attribute(s): ${parsed.duplicateIds.slice(0, 8).join(', ')}${referencedDuplicates.length > 0 ? ` (${referencedDuplicates.length} referenced by <label for>)` : ''}.`,
+      recommendation:
+        'Ensure every id attribute is unique across the document so <label for> and ARIA references resolve to the intended element.',
+      details: { duplicateIds: parsed.duplicateIds.slice(0, 20), referencedDuplicates },
+    });
+  } else {
+    checks.push({
+      id: 'duplicate-ids',
+      category: 'accessibility',
+      title: 'Unique Element IDs',
+      status: 'pass',
+      weight: 12,
+      message: 'All element id attributes are unique.',
+    });
+  }
+
+  // 9. Positive tabindex values (disrupts natural keyboard focus order)
+  if (parsed.positiveTabindexElements.length > 0) {
+    const examples = parsed.positiveTabindexElements
+      .slice(0, 5)
+      .map((el) => `<${el.tag} tabindex="${el.tabindex}">`)
+      .join(', ');
+    checks.push({
+      id: 'positive-tabindex',
+      category: 'accessibility',
+      title: 'No Positive tabindex Values',
+      status: 'warn',
+      weight: 10,
+      message: `Found ${parsed.positiveTabindexElements.length} element(s) with positive tabindex (${examples}).`,
+      recommendation:
+        'Avoid tabindex > 0 as it disrupts natural keyboard tab order; use tabindex="0" or "-1" and rely on logical DOM order.',
+      details: { elements: parsed.positiveTabindexElements.slice(0, 15) },
+    });
+  } else {
+    checks.push({
+      id: 'positive-tabindex',
+      category: 'accessibility',
+      title: 'No Positive tabindex Values',
+      status: 'pass',
+      weight: 10,
+      message: 'No elements with positive tabindex (> 0) found.',
+    });
+  }
+
+  // 10. Explicit scope disclosure: automated static HTML vs. manual accessibility testing
   checks.push({
     id: 'a11y-manual-scope',
     category: 'accessibility',
@@ -271,6 +331,8 @@ export async function runAccessibilityChecks(ctx: AuditContext): Promise<CheckRe
         'form control labels',
         'heading level skips',
         'main landmark',
+        'unique element IDs',
+        'no positive tabindex (> 0)',
       ],
       requiresManualVerification: [
         'keyboard focus order & focus visibility',

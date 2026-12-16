@@ -347,3 +347,52 @@ describe('v0.3.0 SPA/CSR shell advisory', () => {
     expect(ssrChecks.find((c) => c.id === 'csr-shell')).toBeUndefined();
   });
 });
+
+describe('accessibility duplicate-ids, positive-tabindex, and aria-labelledby checks', () => {
+  it('flags duplicate IDs and positive tabindex values while accepting 0, -1, and aria-labelledby', async () => {
+    const badHtml = `<html lang="en">
+      <head><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+      <body>
+        <main>
+          <label for="email">Email</label>
+          <input id="email" type="email" />
+          <input id="email" type="text" aria-label="Secondary" />
+          <div id="dup" tabindex="3">High tab</div>
+          <span id="dup">Dup span</span>
+          <button tabindex="0" aria-labelledby="btn-lbl"></button>
+          <a href="/go" tabindex="-1" aria-labelledby="link-lbl"></a>
+          <span id="btn-lbl">Save</span>
+          <span id="link-lbl">Go</span>
+        </main>
+      </body>
+    </html>`;
+
+    const badChecks = await runAccessibilityChecks(makeContext('https://example.com/', badHtml));
+    const dupCheck = badChecks.find((c) => c.id === 'duplicate-ids');
+    expect(dupCheck?.status).toBe('fail');
+    expect(dupCheck?.message).toContain('email');
+    expect(dupCheck?.message).toContain('dup');
+    expect(dupCheck?.message).toContain('<label for>');
+
+    const tabCheck = badChecks.find((c) => c.id === 'positive-tabindex');
+    expect(tabCheck?.status).toBe('warn');
+    expect(tabCheck?.message).toContain('<div tabindex="3">');
+
+    // Links/buttons with aria-labelledby should be recognized as named
+    expect(badChecks.find((c) => c.id === 'interactive-accessible-names')?.status).toBe('pass');
+
+    const goodHtml = `<html lang="en">
+      <head><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+      <body>
+        <main>
+          <div id="unique-1" tabindex="0">Focusable</div>
+          <div id="unique-2" tabindex="-1">Programmatic</div>
+        </main>
+      </body>
+    </html>`;
+
+    const goodChecks = await runAccessibilityChecks(makeContext('https://example.com/', goodHtml));
+    expect(goodChecks.find((c) => c.id === 'duplicate-ids')?.status).toBe('pass');
+    expect(goodChecks.find((c) => c.id === 'positive-tabindex')?.status).toBe('pass');
+  });
+});

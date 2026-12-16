@@ -11,6 +11,7 @@ export type {
   HtmlLinkTag,
   HtmlMetaTag,
   HtmlScript,
+  HtmlTabindexElement,
   ParsedHtml,
 } from './html.js';
 export { formatHtmlReport, formatSitemapHtmlReport } from './reporters/html.js';

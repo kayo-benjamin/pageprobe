@@ -19,6 +19,7 @@ export interface HtmlAnchor {
   rel?: string;
   text: string;
   ariaLabel?: string;
+  ariaLabelledBy?: string;
   title?: string;
   hasImgWithAlt: boolean;
   hasAriaHiddenOnly: boolean;
@@ -27,9 +28,16 @@ export interface HtmlAnchor {
 export interface HtmlButton {
   text: string;
   ariaLabel?: string;
+  ariaLabelledBy?: string;
   title?: string;
   type?: string;
   hasImgWithAlt: boolean;
+}
+
+export interface HtmlTabindexElement {
+  tag: string;
+  tabindex: number;
+  id?: string;
 }
 
 export interface HtmlImage {
@@ -84,6 +92,9 @@ export interface ParsedHtml {
   viewportContent?: string;
   bodyTextLength: number;
   hasSpaMountRoot: boolean;
+  allIds: Set<string>;
+  duplicateIds: string[];
+  positiveTabindexElements: HtmlTabindexElement[];
 }
 
 const NAMED_ENTITIES: Record<string, string> = {
@@ -243,7 +254,12 @@ export function parseHtml(html: string): ParsedHtml {
     hasViewportMeta: false,
     bodyTextLength: 0,
     hasSpaMountRoot: false,
+    allIds: new Set<string>(),
+    duplicateIds: [],
+    positiveTabindexElements: [],
   };
+
+  const idCounts = new Map<string, number>();
 
   let inHead = false;
   let inBody = false;
@@ -258,6 +274,7 @@ export function parseHtml(html: string): ParsedHtml {
     target?: string;
     rel?: string;
     ariaLabel?: string;
+    ariaLabelledBy?: string;
     title?: string;
     textParts: string[];
     hasImgWithAlt: boolean;
@@ -265,6 +282,7 @@ export function parseHtml(html: string): ParsedHtml {
 
   let currentButton: {
     ariaLabel?: string;
+    ariaLabelledBy?: string;
     title?: string;
     type?: string;
     textParts: string[];
@@ -346,6 +364,7 @@ export function parseHtml(html: string): ParsedHtml {
           rel: currentAnchor.rel,
           text,
           ariaLabel: currentAnchor.ariaLabel,
+          ariaLabelledBy: currentAnchor.ariaLabelledBy,
           title: currentAnchor.title,
           hasImgWithAlt: currentAnchor.hasImgWithAlt,
           hasAriaHiddenOnly: false,
@@ -357,6 +376,7 @@ export function parseHtml(html: string): ParsedHtml {
         result.buttons.push({
           text,
           ariaLabel: currentButton.ariaLabel,
+          ariaLabelledBy: currentButton.ariaLabelledBy,
           title: currentButton.title,
           type: currentButton.type,
           hasImgWithAlt: currentButton.hasImgWithAlt,
@@ -475,6 +495,7 @@ export function parseHtml(html: string): ParsedHtml {
           rel: attrs.rel,
           text: '',
           ariaLabel: attrs['aria-label'],
+          ariaLabelledBy: attrs['aria-labelledby'],
           title: attrs.title,
           hasImgWithAlt: false,
           hasAriaHiddenOnly: attrs['aria-hidden'] === 'true',
@@ -485,6 +506,7 @@ export function parseHtml(html: string): ParsedHtml {
           target: attrs.target,
           rel: attrs.rel,
           ariaLabel: attrs['aria-label'],
+          ariaLabelledBy: attrs['aria-labelledby'],
           title: attrs.title,
           textParts: [],
           hasImgWithAlt: false,
@@ -495,6 +517,7 @@ export function parseHtml(html: string): ParsedHtml {
         result.buttons.push({
           text: '',
           ariaLabel: attrs['aria-label'],
+          ariaLabelledBy: attrs['aria-labelledby'],
           title: attrs.title,
           type: attrs.type,
           hasImgWithAlt: false,
@@ -502,6 +525,7 @@ export function parseHtml(html: string): ParsedHtml {
       } else {
         currentButton = {
           ariaLabel: attrs['aria-label'],
+          ariaLabelledBy: attrs['aria-labelledby'],
           title: attrs.title,
           type: attrs.type,
           textParts: [],
@@ -532,8 +556,35 @@ export function parseHtml(html: string): ParsedHtml {
     } else if (tagName === 'main' || attrs.role?.toLowerCase() === 'main') {
       result.hasMainLandmark = true;
     }
-    if (attrs.id && SPA_ROOT_IDS.has(attrs.id.trim().toLowerCase())) {
-      result.hasSpaMountRoot = true;
+    if (attrs.id) {
+      const trimmedId = attrs.id.trim();
+      if (trimmedId) {
+        result.allIds.add(trimmedId);
+        idCounts.set(trimmedId, (idCounts.get(trimmedId) ?? 0) + 1);
+        if (SPA_ROOT_IDS.has(trimmedId.toLowerCase())) {
+          result.hasSpaMountRoot = true;
+        }
+      }
+    }
+
+    if (attrs.tabindex !== undefined) {
+      const rawTab = attrs.tabindex.trim();
+      if (/^[+-]?\d+$/.test(rawTab)) {
+        const tabVal = Number.parseInt(rawTab, 10);
+        if (tabVal > 0) {
+          result.positiveTabindexElements.push({
+            tag: tagName,
+            tabindex: tabVal,
+            ...(attrs.id?.trim() ? { id: attrs.id.trim() } : {}),
+          });
+        }
+      }
+    }
+  }
+
+  for (const [id, count] of idCounts.entries()) {
+    if (count > 1) {
+      result.duplicateIds.push(id);
     }
   }
 
