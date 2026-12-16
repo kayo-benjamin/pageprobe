@@ -85,3 +85,19 @@ describe('parseHtml', () => {
     expect(parsed.scripts[0]).toMatchObject({ src: '/a.js', async: true });
   });
 });
+
+describe('inline SVG names', () => {
+  it('records SVG names separately from control text and the document title', () => {
+    const page = parseHtml(`
+      <button><svg><title>Save</title></svg></button>
+      <a href="/"><svg aria-label="Home" /></a>
+      <button><svg aria-labelledby="search" /></button><span id="search">Search</span>
+      <button><svg aria-hidden="true"><title>Decoration</title></svg>Next</button>
+    `);
+    expect(page.title).toBeUndefined();
+    expect(page.buttons[0]).toMatchObject({ text: '', hasAccessibleSvg: true });
+    expect(page.anchors[0]?.hasAccessibleSvg).toBe(true);
+    expect(page.buttons[1]?.hasAccessibleSvg).toBe(true);
+    expect(page.buttons[2]).toMatchObject({ text: 'Next', hasAccessibleSvg: false });
+  });
+});

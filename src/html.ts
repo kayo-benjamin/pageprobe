@@ -22,6 +22,7 @@ export interface HtmlAnchor {
   ariaLabelledBy?: string;
   title?: string;
   hasImgWithAlt: boolean;
+  hasAccessibleSvg: boolean;
   hasAriaHiddenOnly: boolean;
 }
 
@@ -32,6 +33,7 @@ export interface HtmlButton {
   title?: string;
   type?: string;
   hasImgWithAlt: boolean;
+  hasAccessibleSvg: boolean;
 }
 
 export interface HtmlTabindexElement {
@@ -278,6 +280,7 @@ export function parseHtml(html: string): ParsedHtml {
     title?: string;
     textParts: string[];
     hasImgWithAlt: boolean;
+    hasAccessibleSvg: boolean;
   } | null = null;
 
   let currentButton: {
@@ -287,9 +290,31 @@ export function parseHtml(html: string): ParsedHtml {
     type?: string;
     textParts: string[];
     hasImgWithAlt: boolean;
+    hasAccessibleSvg: boolean;
   } | null = null;
 
   let currentHeading: { level: number; textParts: string[] } | null = null;
+
+  // A nested SVG inherits aria-hidden from its enclosing SVG.
+  const svgHidden: boolean[] = [];
+
+  function markNamedSvg() {
+    if (currentAnchor) currentAnchor.hasAccessibleSvg = true;
+    if (currentButton) currentButton.hasAccessibleSvg = true;
+  }
+
+  function collectText(text: string) {
+    if (inTitle) titleText += text;
+    // SVG titles describe the icon, not the visible text of the control.
+    if (svgHidden.at(-1) || (svgHidden.length && inTitle)) return;
+    if (inBody && noscriptDepth === 0) {
+      const cleaned = normalizeWhitespace(text);
+      if (cleaned) result.bodyTextLength += cleaned.length;
+    }
+    if (currentAnchor) currentAnchor.textParts.push(text);
+    if (currentButton) currentButton.textParts.push(text);
+    if (currentHeading) currentHeading.textParts.push(text);
+  }
 
   let i = 0;
   const len = html.length;
@@ -297,29 +322,10 @@ export function parseHtml(html: string): ParsedHtml {
   while (i < len) {
     const lt = html.indexOf('<', i);
     if (lt === -1) {
-      const text = html.slice(i);
-      if (inTitle) titleText += text;
-      if (inBody && noscriptDepth === 0) {
-        const cleaned = normalizeWhitespace(text);
-        if (cleaned) result.bodyTextLength += cleaned.length;
-      }
-      if (currentAnchor) currentAnchor.textParts.push(text);
-      if (currentButton) currentButton.textParts.push(text);
-      if (currentHeading) currentHeading.textParts.push(text);
+      collectText(html.slice(i));
       break;
     }
-
-    if (lt > i) {
-      const text = html.slice(i, lt);
-      if (inTitle) titleText += text;
-      if (inBody && noscriptDepth === 0) {
-        const cleaned = normalizeWhitespace(text);
-        if (cleaned) result.bodyTextLength += cleaned.length;
-      }
-      if (currentAnchor) currentAnchor.textParts.push(text);
-      if (currentButton) currentButton.textParts.push(text);
-      if (currentHeading) currentHeading.textParts.push(text);
-    }
+    if (lt > i) collectText(html.slice(i, lt));
 
     // HTML comment
     if (html.startsWith('<!--', lt)) {
@@ -346,12 +352,15 @@ export function parseHtml(html: string): ParsedHtml {
     // Closing tag
     if (rawTag.startsWith('/')) {
       const tagName = rawTag.slice(1).trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+      if (tagName === 'svg') svgHidden.pop();
       if (tagName === 'head') inHead = false;
       if (tagName === 'body') inBody = false;
       if (tagName === 'noscript' && noscriptDepth > 0) noscriptDepth--;
       if (tagName === 'title' && inTitle) {
         inTitle = false;
-        if (result.title === undefined) {
+        if (svgHidden.length) {
+          if (!svgHidden.at(-1) && normalizeWhitespace(titleText)) markNamedSvg();
+        } else if (result.title === undefined) {
           result.title = normalizeWhitespace(titleText);
         }
       }
@@ -367,6 +376,7 @@ export function parseHtml(html: string): ParsedHtml {
           ariaLabelledBy: currentAnchor.ariaLabelledBy,
           title: currentAnchor.title,
           hasImgWithAlt: currentAnchor.hasImgWithAlt,
+          hasAccessibleSvg: currentAnchor.hasAccessibleSvg,
           hasAriaHiddenOnly: false,
         });
         currentAnchor = null;
@@ -380,6 +390,7 @@ export function parseHtml(html: string): ParsedHtml {
           title: currentButton.title,
           type: currentButton.type,
           hasImgWithAlt: currentButton.hasImgWithAlt,
+          hasAccessibleSvg: currentButton.hasAccessibleSvg,
         });
         currentButton = null;
       }
@@ -433,7 +444,13 @@ export function parseHtml(html: string): ParsedHtml {
       continue;
     }
 
-    if (tagName === 'html' && attrs.lang !== undefined && result.htmlLang === undefined) {
+    if (tagName === 'svg') {
+      const hidden = svgHidden.at(-1) === true || attrs['aria-hidden']?.trim().toLowerCase() === 'true';
+      if (!hidden && (attrs['aria-label']?.trim() || attrs['aria-labelledby']?.trim())) {
+        markNamedSvg();
+      }
+      if (!isVoid) svgHidden.push(hidden);
+    } else if (tagName === 'html' && attrs.lang !== undefined && result.htmlLang === undefined) {
       result.htmlLang = attrs.lang.trim();
     } else if (tagName === 'head') {
       inHead = !isVoid;
@@ -498,6 +515,7 @@ export function parseHtml(html: string): ParsedHtml {
           ariaLabelledBy: attrs['aria-labelledby'],
           title: attrs.title,
           hasImgWithAlt: false,
+          hasAccessibleSvg: false,
           hasAriaHiddenOnly: attrs['aria-hidden'] === 'true',
         });
       } else {
@@ -510,6 +528,7 @@ export function parseHtml(html: string): ParsedHtml {
           title: attrs.title,
           textParts: [],
           hasImgWithAlt: false,
+          hasAccessibleSvg: false,
         };
       }
     } else if (tagName === 'button') {
@@ -521,6 +540,7 @@ export function parseHtml(html: string): ParsedHtml {
           title: attrs.title,
           type: attrs.type,
           hasImgWithAlt: false,
+          hasAccessibleSvg: false,
         });
       } else {
         currentButton = {
@@ -530,6 +550,7 @@ export function parseHtml(html: string): ParsedHtml {
           type: attrs.type,
           textParts: [],
           hasImgWithAlt: false,
+          hasAccessibleSvg: false,
         };
       }
     } else if (/^h[1-6]$/.test(tagName)) {

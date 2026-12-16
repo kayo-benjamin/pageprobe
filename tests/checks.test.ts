@@ -396,3 +396,18 @@ describe('accessibility duplicate-ids, positive-tabindex, and aria-labelledby ch
     expect(goodChecks.find((c) => c.id === 'positive-tabindex')?.status).toBe('pass');
   });
 });
+
+describe('accessible names for inline SVG controls', () => {
+  it.each([
+    ['<button><svg aria-hidden="true"><svg aria-label="Help" /></svg></button>', 'warn'],
+    ['<button><svg aria-hidden="true" /><svg aria-label="Help" /></button>', 'pass'],
+    ['<button><svg aria-label="Help"></svg></button>', 'pass'],
+    ['<a href="/"><svg><title>Home</title></svg></a>', 'pass'],
+    ['<button><svg aria-hidden="true" aria-label="Help"><title>Help</title></svg></button>', 'warn'],
+    ['<a href="/"><svg aria-label=" "><title> </title></svg></a>', 'warn'],
+    ['<button><svg aria-hidden="true"><title>Icon</title></svg>Close</button>', 'pass'],
+  ])('checks %s', async (html, status) => {
+    const checks = await runAccessibilityChecks(makeContext('https://example.com/', html));
+    expect(checks.find((c) => c.id === 'interactive-accessible-names')?.status).toBe(status);
+  });
+});
