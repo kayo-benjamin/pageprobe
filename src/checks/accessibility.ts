@@ -114,7 +114,8 @@ export async function runAccessibilityChecks(ctx: AuditContext): Promise<CheckRe
       !a.ariaLabel?.trim() &&
       !a.ariaLabelledBy?.trim() &&
       !a.title?.trim() &&
-      !a.hasImgWithAlt,
+      !a.hasImgWithAlt &&
+      !a.hasAccessibleSvg,
   );
   const unnamedButtons = parsed.buttons.filter(
     (b) =>
@@ -122,7 +123,8 @@ export async function runAccessibilityChecks(ctx: AuditContext): Promise<CheckRe
       !b.ariaLabel?.trim() &&
       !b.ariaLabelledBy?.trim() &&
       !b.title?.trim() &&
-      !b.hasImgWithAlt,
+      !b.hasImgWithAlt &&
+      !b.hasAccessibleSvg,
   );
   const totalUnnamed = unnamedLinks.length + unnamedButtons.length;
 
@@ -135,7 +137,7 @@ export async function runAccessibilityChecks(ctx: AuditContext): Promise<CheckRe
       weight: 15,
       message: `Found ${unnamedLinks.length} link(s) and ${unnamedButtons.length} button(s) without an accessible name.`,
       recommendation:
-        'Provide visible text, aria-label, aria-labelledby, or child <img alt="..."> for icon-only links and buttons.',
+        'Provide visible text, aria-label, aria-labelledby, a named inline SVG, or child <img alt="..."> for icon-only links and buttons.',
     });
   } else {
     checks.push({
