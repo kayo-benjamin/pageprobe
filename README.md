@@ -41,7 +41,7 @@ pageprobe https://example.com
 
 | Category | Checks Included |
 |---|---|
-| **Security** | HTTPS enforcement, HSTS, Content-Security-Policy, `X-Content-Type-Options`, Clickjacking (`X-Frame-Options` / `frame-ancestors`), `Referrer-Policy`, `Permissions-Policy`, `X-Powered-By` exposure, mixed content (`http://` assets on HTTPS), external `target="_blank"` without `rel="noopener"`, RFC 9116 `/.well-known/security.txt` |
+| **Security** | HTTPS enforcement, HSTS, Content-Security-Policy, `X-Content-Type-Options`, Clickjacking (`X-Frame-Options` / `frame-ancestors`), `Referrer-Policy`, `Permissions-Policy`, `X-Powered-By` exposure, mixed content (`http://` assets on HTTPS), external `target="_blank"` without `rel="noopener"`, `Set-Cookie` `Secure`/`HttpOnly`/`SameSite` attributes, RFC 9116 `/.well-known/security.txt` |
 | **SEO** | `<title>` length, `<meta name="description">`, canonical link, single `<h1>`, `/robots.txt` crawlability, `/sitemap.xml` validation, JSON-LD (`application/ld+json`) syntax |
 | **Social Previews** | `og:title`, `og:description`, `og:url`, `og:type`, `twitter:card`, and live HTTP + `image/*` verification of `og:image` |
 | **Accessibility** | `<html lang>`, viewport pinch-to-zoom restrictions, `img[alt]`, accessible names on links/buttons, `<label>` associations on form controls, sequential heading hierarchy, `<main>` landmark |

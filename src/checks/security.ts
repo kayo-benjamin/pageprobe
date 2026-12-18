@@ -3,6 +3,103 @@ import type { CheckResult } from '../types.js';
 import type { AuditContext } from './context.js';
 
 /**
+ * Splits a combined `Set-Cookie` header value into individual cookies.
+ * A comma only separates cookies when what follows looks like a new
+ * `name=value` pair, so commas inside values such as
+ * `Expires=Wed, 21 Oct 2015 ...` are not treated as separators.
+ */
+function splitSetCookieValue(combined: string): string[] {
+  const cookies: string[] = [];
+  let start = 0;
+  for (let i = 0; i < combined.length; i++) {
+    if (combined[i] !== ',') continue;
+    let nameStart = i + 1;
+    while (combined[nameStart] === ' ') nameStart++;
+    let nameEnd = nameStart;
+    while (
+      nameEnd < combined.length &&
+      combined[nameEnd] !== ';' &&
+      combined[nameEnd] !== ',' &&
+      combined[nameEnd] !== '='
+    ) {
+      nameEnd++;
+    }
+    const candidateName = combined.slice(nameStart, nameEnd);
+    if (combined[nameEnd] === '=' && candidateName.length > 0 && !/\s/.test(candidateName)) {
+      cookies.push(combined.slice(start, i).trim());
+      start = nameStart;
+      i = nameStart - 1;
+    }
+  }
+  cookies.push(combined.slice(start).trim());
+  return cookies.filter(Boolean);
+}
+
+/**
+ * Returns every individual `Set-Cookie` value from the response headers,
+ * preferring `Headers.getSetCookie()` when the runtime provides it.
+ */
+function getSetCookieValues(headers: Headers): string[] {
+  const withGetSetCookie = headers as Headers & { getSetCookie?: () => string[] };
+  let rawValues: string[] = [];
+  if (typeof withGetSetCookie.getSetCookie === 'function') {
+    try {
+      rawValues = withGetSetCookie.getSetCookie();
+    } catch {
+      rawValues = [];
+    }
+  }
+  if (rawValues.length === 0) {
+    const combined = headers.get('set-cookie');
+    rawValues = combined?.trim() ? [combined] : [];
+  }
+  return rawValues.flatMap((value) => splitSetCookieValue(value));
+}
+
+interface InsecureCookie {
+  name: string;
+  missing: string[];
+}
+
+/**
+ * Finds cookies missing any of the `Secure`, `HttpOnly`, or `SameSite`
+ * attributes. Attribute names are matched case-insensitively, and a
+ * `SameSite` attribute without a value does not count as set.
+ */
+function findCookiesMissingSecurityAttributes(cookieValues: string[]): InsecureCookie[] {
+  const insecure: InsecureCookie[] = [];
+  for (const value of cookieValues) {
+    const segments = value.split(';');
+    const firstSegment = segments[0]?.trim() ?? '';
+    const nameEqIndex = firstSegment.indexOf('=');
+    const name =
+      (nameEqIndex >= 0 ? firstSegment.slice(0, nameEqIndex) : firstSegment).trim() ||
+      '(unnamed)';
+
+    const attributes = new Map<string, string>();
+    for (const segment of segments.slice(1)) {
+      const trimmed = segment.trim();
+      if (!trimmed) continue;
+      const attrEqIndex = trimmed.indexOf('=');
+      const key = (
+        attrEqIndex >= 0 ? trimmed.slice(0, attrEqIndex) : trimmed
+      )
+        .trim()
+        .toLowerCase();
+      const attrValue = attrEqIndex >= 0 ? trimmed.slice(attrEqIndex + 1).trim() : '';
+      if (key) attributes.set(key, attrValue);
+    }
+
+    const missing: string[] = [];
+    if (!attributes.has('secure')) missing.push('Secure');
+    if (!attributes.has('httponly')) missing.push('HttpOnly');
+    if (!attributes.get('samesite')) missing.push('SameSite');
+    if (missing.length > 0) insecure.push({ name, missing });
+  }
+  return insecure;
+}
+
+/**
  * Runs security hygiene checks against HTTP response headers and HTML assets.
  */
 export async function runSecurityChecks(ctx: AuditContext): Promise<CheckResult[]> {
@@ -313,7 +410,56 @@ export async function runSecurityChecks(ctx: AuditContext): Promise<CheckResult[
     }
   }
 
-  // 11. RFC 9116 /.well-known/security.txt
+  // 11. Set-Cookie security attributes (Secure, HttpOnly, SameSite)
+  const setCookies = getSetCookieValues(headers);
+  if (setCookies.length === 0) {
+    checks.push({
+      id: 'cookie-security',
+      category: 'security',
+      title: 'Cookie Security (Secure, HttpOnly, SameSite)',
+      status: 'info',
+      weight: 0,
+      message: 'No cookies were set by this page.',
+    });
+  } else if (!isHttps) {
+    checks.push({
+      id: 'cookie-security',
+      category: 'security',
+      title: 'Cookie Security (Secure, HttpOnly, SameSite)',
+      status: 'info',
+      weight: 0,
+      message: 'Cookie security attributes are only checked on HTTPS pages.',
+    });
+  } else {
+    const insecureCookies = findCookiesMissingSecurityAttributes(setCookies);
+    if (insecureCookies.length > 0) {
+      const summary = insecureCookies
+        .map((cookie) => `${cookie.name} (missing ${cookie.missing.join(', ')})`)
+        .join('; ');
+      checks.push({
+        id: 'cookie-security',
+        category: 'security',
+        title: 'Cookie Security (Secure, HttpOnly, SameSite)',
+        status: 'warn',
+        weight: 10,
+        message: `${insecureCookies.length} of ${setCookies.length} cookie(s) missing security attributes: ${summary}.`,
+        recommendation:
+          'Set Secure; HttpOnly; SameSite=Lax (or SameSite=Strict) on every Set-Cookie header, e.g. "Set-Cookie: session=<value>; Secure; HttpOnly; SameSite=Lax".',
+        details: { cookies: insecureCookies },
+      });
+    } else {
+      checks.push({
+        id: 'cookie-security',
+        category: 'security',
+        title: 'Cookie Security (Secure, HttpOnly, SameSite)',
+        status: 'pass',
+        weight: 10,
+        message: `All ${setCookies.length} cookie(s) set Secure, HttpOnly, and SameSite attributes.`,
+      });
+    }
+  }
+
+  // 12. RFC 9116 /.well-known/security.txt
   const securityTxtUrl = new URL('/.well-known/security.txt', url.origin).toString();
   const secTxtRes = await fetchResource(securityTxtUrl, { ...ctx.options, needBody: true });
   if (

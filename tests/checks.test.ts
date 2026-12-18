@@ -236,3 +236,106 @@ describe('v0.2.0 security checks', () => {
     expect(checks.find((c) => c.id === 'security-txt')?.status).toBe('pass');
   });
 });
+
+describe('Set-Cookie security attributes', () => {
+  const mockFetch: typeof fetch = async () => new Response('', { status: 404 });
+
+  async function cookieCheck(
+    urlStr: string,
+    headersInit: Record<string, string>,
+    appendCookies: string[] = [],
+  ) {
+    const ctx = makeContext(urlStr, '<html></html>', headersInit, {}, mockFetch);
+    for (const cookie of appendCookies) ctx.page.headers.append('set-cookie', cookie);
+    const checks = await runSecurityChecks(ctx);
+    return checks.find((c) => c.id === 'cookie-security');
+  }
+
+  it('emits an info check when no cookies are set', async () => {
+    const check = await cookieCheck('https://example.com/', {});
+    expect(check?.status).toBe('info');
+    expect(check?.weight).toBe(0);
+    expect(check?.message).toContain('No cookies');
+  });
+
+  it('passes when every cookie sets Secure, HttpOnly, and SameSite (case-insensitive)', async () => {
+    const check = await cookieCheck('https://example.com/', {
+      'set-cookie': 'session=abc123; secure; httponly; samesite=strict; Path=/',
+    });
+    expect(check?.status).toBe('pass');
+    expect(check?.weight).toBeGreaterThan(0);
+    expect(check?.message).toContain('All 1 cookie(s)');
+  });
+
+  it('warns with remediation when a cookie lacks all three attributes', async () => {
+    const check = await cookieCheck('https://example.com/', {
+      'set-cookie': 'session=abc123; Path=/',
+    });
+    expect(check?.status).toBe('warn');
+    expect(check?.message).toContain('session');
+    expect(check?.message).toContain('Secure');
+    expect(check?.message).toContain('HttpOnly');
+    expect(check?.message).toContain('SameSite');
+    expect(check?.recommendation).toContain('Secure');
+    expect(check?.recommendation).toContain('HttpOnly');
+    expect(check?.recommendation).toContain('SameSite=Lax');
+    expect(check?.details?.cookies).toEqual([
+      { name: 'session', missing: ['Secure', 'HttpOnly', 'SameSite'] },
+    ]);
+  });
+
+  it('warns naming only the attributes that are actually missing', async () => {
+    const check = await cookieCheck('https://example.com/', {
+      'set-cookie': 'session=abc123; Secure; Path=/',
+    });
+    expect(check?.status).toBe('warn');
+    expect(check?.details?.cookies).toEqual([
+      { name: 'session', missing: ['HttpOnly', 'SameSite'] },
+    ]);
+  });
+
+  it('treats a valueless SameSite attribute as missing', async () => {
+    const check = await cookieCheck('https://example.com/', {
+      'set-cookie': 'session=abc123; Secure; HttpOnly; SameSite',
+    });
+    expect(check?.status).toBe('warn');
+    expect(check?.details?.cookies).toEqual([{ name: 'session', missing: ['SameSite'] }]);
+  });
+
+  it('flags only the insecure cookies when several cookies are set', async () => {
+    const check = await cookieCheck(
+      'https://example.com/',
+      {},
+      [
+        'good=1; Secure; HttpOnly; SameSite=Lax',
+        'bad=2; Path=/',
+        'also-good=3; Secure; HttpOnly; SameSite=None',
+      ],
+    );
+    expect(check?.status).toBe('warn');
+    expect(check?.message).toContain('1 of 3 cookie(s)');
+    expect(check?.details?.cookies).toEqual([
+      { name: 'bad', missing: ['Secure', 'HttpOnly', 'SameSite'] },
+    ]);
+  });
+
+  it('does not split a combined header on the comma inside an Expires date', async () => {
+    const check = await cookieCheck('https://example.com/', {
+      'set-cookie':
+        'good=1; Expires=Wed, 21 Oct 2015 07:28:00 GMT; Secure; HttpOnly; SameSite=Lax, bad=2; Path=/',
+    });
+    expect(check?.status).toBe('warn');
+    expect(check?.message).toContain('1 of 2 cookie(s)');
+    expect(check?.details?.cookies).toEqual([
+      { name: 'bad', missing: ['Secure', 'HttpOnly', 'SameSite'] },
+    ]);
+  });
+
+  it('skips the check with info on non-HTTPS pages', async () => {
+    const check = await cookieCheck('http://example.com/', {
+      'set-cookie': 'session=abc123; Path=/',
+    });
+    expect(check?.status).toBe('info');
+    expect(check?.weight).toBe(0);
+  });
+});
